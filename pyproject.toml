@@ -13,11 +13,11 @@ dependencies = [
     'cmbdb @ git+https://github.com/dpole/cmbdb.git',
     'corner',
     'healpy',
+    'matplotlib',
     'numdifftools',
     'numpy>=1.26.4; python_version < "3.13"',
     'numpy>=2.0; python_version >= "3.13"',
     'pandas',
-    'parameterized',
     'pysm3',
     'scipy',
     'sympy',
@@ -44,6 +44,11 @@ classifiers = [
 doc = [
     'sphinx',
     'travis-sphinx',
+]
+
+[dependency-groups]
+dev = [
+    'parameterized',
 ]
 
 [project.urls]

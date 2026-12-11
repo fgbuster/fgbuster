@@ -18,7 +18,6 @@
 
 """
 
-from six import string_types
 import logging
 from glob import glob
 import os.path as op
