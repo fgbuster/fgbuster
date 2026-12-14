@@ -224,15 +224,19 @@ def standardize_instrument(instrument):
     -------
     std_instr: SimpleNamespace
         It contains the properties above as attributes. They are converted to a
-        float array.
+        float array, except a frequency made of bandpasses, which becomes a list
+        of (frequencies, weights) arrays.
     """
     std_instr = types.SimpleNamespace()
     for attr in INSTRUMENT_STD_ATTR:
+        # Bandpasses can have different numbers of samples, so the frequency
+        # cannot always be cast to a float array here (it is handled below)
+        dtype = object if attr == 'frequency' else float
         try:
             try:
-                value = np.asarray(getattr(instrument, attr), dtype=float)
+                value = np.asarray(getattr(instrument, attr), dtype=dtype)
             except AttributeError:
-                value = np.asarray(instrument[attr], dtype=float)
+                value = np.asarray(instrument[attr], dtype=dtype)
         except (TypeError, KeyError):  # Not subscriptable or missing key
             pass
         else:
