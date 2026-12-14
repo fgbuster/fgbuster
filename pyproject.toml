@@ -20,7 +20,7 @@ dependencies = [
     'pandas',
     'pysm3',
     'scipy',
-    'sympy',
+    'sympy>=1.12.1',  # older versions cannot sympify NumPy 2 scalars
     'tqdm',
 ]
 requires-python = '>=3.10'
