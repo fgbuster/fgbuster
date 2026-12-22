@@ -164,7 +164,7 @@ def get_observation(instrument='', sky=None,
     return res
 
 
-def get_noise_realization(nside, instrument, unit='uK_CMB'):
+def get_noise_realization(nside, instrument, unit='uK_CMB', rng=None):
     """ Generate noise maps for the instrument
 
     Parameters
@@ -183,10 +183,8 @@ def get_noise_realization(nside, instrument, unit='uK_CMB'):
         inferred assuming that the former is sqrt(2) higher than the latter.
     unit: str
         Unit of the output. Only K_CMB and K_RJ (and multiples) are supported.
-    sky: str of pysm3.Sky
-        Sky to observe. It can be a `pysm3.Sky` or a tag to create one.
-    noise: bool
-        If true, add Gaussian, uncorrelated, isotropic noise.
+    rng: numpy.random.Generator
+        Source of the noise. By default, the global state of `numpy.random`.
 
     Returns
     -------
@@ -197,7 +195,9 @@ def get_noise_realization(nside, instrument, unit='uK_CMB'):
 
     n_freq = len(instrument.frequency)
     n_pix = hp.nside2npix(nside)
-    res = np.random.normal(size=(n_pix, 3, n_freq))
+    if rng is None:
+        rng = np.random
+    res = rng.normal(size=(n_pix, 3, n_freq))
     depth = np.stack(
         (instrument.depth_i, instrument.depth_p, instrument.depth_p))
     depth *= u.arcmin * u.uK_CMB

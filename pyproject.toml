@@ -48,12 +48,19 @@ doc = [
 
 [dependency-groups]
 dev = [
-    'parameterized',
+    'pytest>=9',
+    'pytest-xdist',
 ]
 
 [project.urls]
 Documentation = 'https://fgbuster.github.io/fgbuster/'
 Repository = 'https://github.com/fgbuster/fgbuster'
+
+[tool.pytest]
+minversion = '9.0'
+testpaths = ['tests']
+addopts = ['--import-mode=importlib']
+strict = true
 
 [tool.ruff]
 line-length = 100
