@@ -19,7 +19,7 @@ dependencies = [
     'numpy>=2.0; python_version >= "3.13"',
     'pandas',
     'pysm3',
-    'scipy',
+    'scipy>=1.12',  # hess_inv0 option of BFGS
     'sympy>=1.12.1',  # older versions cannot sympify NumPy 2 scalars
     'tqdm',
 ]

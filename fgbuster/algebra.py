@@ -161,6 +161,13 @@ def _logL_svd(u_e_v, d):
     return 0.5 * np.linalg.norm(_mtv(u_e_v[0], d))**2
 
 
+def _half_chi2_svd(u_e_v, d):
+    # Equal to -logL up to the constant |d|^2 / 2, but without the round-off
+    # that hides the variations of logL when the signal-to-noise is high
+    u = u_e_v[0]
+    return 0.5 * np.linalg.norm(d - _mv(u, _mtv(u, d)))**2
+
+
 #Added by Clement Leloup
 def _mism_term_logL_svd(u_e_v, N):
     return 0.5 * np.sum(np.trace(_mmm(u_e_v[0], _T(u_e_v[0]), N), axis1=-2, axis2=-1))
@@ -169,7 +176,7 @@ def _mism_term_logL_svd(u_e_v, N):
 def logL(A, d, invN=None, return_svd=False):
     try:
         u_e_v, L = _svd_sqrt_invN_A(A, invN)
-    except np.linalg.linalg.LinAlgError:
+    except np.linalg.LinAlgError:
         print('SVD of A failed -> logL = -inf')
         return - np.inf
 
@@ -679,8 +686,9 @@ def _A_dB_ev_and_comp_of_dB_as_compatible_list(A_dB_ev, comp_of_dB, x):
         return None, None
     A_dB = A_dB_ev(x)
     if not isinstance(A_dB, list):
-        A_dB_ev = lambda x: [A_dB_ev(x)]
         A_dB = [A_dB]
+        bare_A_dB_ev = A_dB_ev  # Otherwise the lambda would call itself
+        A_dB_ev = lambda x: [bare_A_dB_ev(x)]
 
     if isinstance(comp_of_dB, list):
         assert len(A_dB) == len(comp_of_dB)
@@ -900,10 +908,10 @@ def _build_bound_inv_logL_and_logL_dB(A_ev, d, invN,
         def _inv_logL(x):
             try:
                 _update_old(x)
-            except np.linalg.linalg.LinAlgError:
+            except np.linalg.LinAlgError:
                 print('SVD of A failed -> logL = -inf')
                 return np.inf
-            return - _logL_svd(u_e_v_old[0], pw_d[0])
+            return _half_chi2_svd(u_e_v_old[0], pw_d[0])
 
         if A_dB_ev is None:
             def _inv_logL_dB(x):
@@ -912,7 +920,7 @@ def _build_bound_inv_logL_and_logL_dB(A_ev, d, invN,
             def _inv_logL_dB(x):
                 try:
                     _update_old(x)
-                except np.linalg.linalg.LinAlgError:
+                except np.linalg.LinAlgError:
                     print('SVD of A failed -> logL_dB not updated')
                 return - _logL_dB_svd(u_e_v_old[0], pw_d[0],
                                       A_dB_old[0], comp_of_dB)
@@ -921,10 +929,10 @@ def _build_bound_inv_logL_and_logL_dB(A_ev, d, invN,
         def _inv_logL(x):
             try:
                 _update_old(x)
-            except np.linalg.linalg.LinAlgError:
+            except np.linalg.LinAlgError:
                 print('SVD of A failed -> logL = -inf')
                 return np.inf
-            return - _logL_svd(u_e_v_old[0], pw_d[0]) - _mism_term_logL_svd(u_e_v_old[0], _mtmm(L[0], N_true, L[0]))
+            return _half_chi2_svd(u_e_v_old[0], pw_d[0]) - _mism_term_logL_svd(u_e_v_old[0], _mtmm(L[0], N_true, L[0]))
 
         if A_dB_ev is None:
             def _inv_logL_dB(x):
@@ -933,13 +941,51 @@ def _build_bound_inv_logL_and_logL_dB(A_ev, d, invN,
             def _inv_logL_dB(x):
                 try:
                     _update_old(x)
-                except np.linalg.linalg.LinAlgError:
+                except np.linalg.LinAlgError:
                     print('SVD of A failed -> logL_dB not updated')
                 return - _logL_dB_svd(u_e_v_old[0], pw_d[0],
                                       A_dB_old[0], comp_of_dB) - _mism_term_logL_dB_svd(u_e_v_old[0], _mtmm(L[0], N_true, L[0]), A_dB_old[0], comp_of_dB)
 
 
     return _inv_logL, _inv_logL_dB, (u_e_v_old, A_dB_old, x_old, pw_d)
+
+
+def _inv_fisher_at(x, fun, last_values, comp_of_dB):
+    """ Inverse Fisher matrix at *x*, None if it is not positive definite
+
+    It provides BFGS with the scale of the parameters. Otherwise, its first
+    step can be long enough to overflow the mixing matrix.
+    """
+    if not np.isfinite(fun(np.array(x, dtype=float))):
+        return None
+    (u_e_v,), (A_dB,), _, (pw_d,) = last_values
+    s = _Wd_svd(u_e_v, pw_d)
+
+    # Collect, for each parameter type, D A_dB s and the indices in x of the
+    # parameters that apply to each entry of the `...` dimensions
+    D_A_dB_s = []
+    x_ids = []
+    n_x = 0
+    for A_dB_i, comp_of_dB_i in zip(A_dB, comp_of_dB):
+        A_dB_s = _mv(A_dB_i, s[..., comp_of_dB_i[0]])
+        D_A_dB_s.append(A_dB_s - _mv(u_e_v[0], _mtv(u_e_v[0], A_dB_s)))
+        ids = comp_of_dB_i[1] if len(comp_of_dB_i) > 1 else np.array(0)
+        x_ids.append(n_x + np.broadcast_to(ids.T, s.T[0].shape).T)
+        n_x += ids.max() + 1
+
+    fisher = np.zeros((n_x, n_x))
+    for ids_i, D_A_dB_s_i in zip(x_ids, D_A_dB_s):
+        for ids_j, D_A_dB_s_j in zip(x_ids, D_A_dB_s):
+            np.add.at(fisher, (ids_i, ids_j), (D_A_dB_s_i * D_A_dB_s_j).sum(-1))
+    # Parameters of patches without data never move, any scale is fine
+    unconstrained = np.diag(fisher) == 0
+    fisher[unconstrained, unconstrained] = 1.
+    try:
+        res = np.linalg.inv(fisher)
+        res = 0.5 * (res + res.T)
+        return res if np.all(np.linalg.eigvalsh(res) > 0) else None
+    except np.linalg.LinAlgError:
+        return None
 
 
 #Modified by Clement Leloup
@@ -982,10 +1028,10 @@ def comp_sep(A_ev, d, invN, A_dB_ev, comp_of_dB, *minimize_args, N_true=None, A_
     minimize_kwargs: dict
         Keyword arguments to be passed to `scipy.optimize.minimize`.
         A good choice for most cases is
-        ``minimize_kwargs = {'tol': 1, options: {'disp': True}}``. *tol* depends
-        on both the solver and your signal to noise: it should ensure that the
-        difference between the best fit -logL and and the minimum is well less
-        then 1, without exagereting (a difference of 1e-4 is useless).
+        ``minimize_kwargs = {'tol': 1e-2, 'options': {'disp': True}}``. For the
+        default solver *tol* is the largest gradient of -logL allowed at the
+        solution. The error on a parameter is up to about *tol* times its
+        variance: decrease *tol* if some parameters are poorly constrained.
         *disp* also triggers a verbose callback that monitors the convergence.
 
     Returns
@@ -1044,6 +1090,16 @@ def comp_sep(A_ev, d, invN, A_dB_ev, comp_of_dB, *minimize_args, N_true=None, A_
         else:
             minimize_kwargs['callback'] = verbose_callback()
 
+    if (A_dB_ev is not None
+            and minimize_kwargs.get('method') in (None, 'BFGS')
+            and not minimize_kwargs.get('bounds')
+            and not minimize_kwargs.get('constraints')):
+        hess_inv0 = _inv_fisher_at(minimize_args[0], fun, last_values,
+                                   comp_of_dB)
+        if hess_inv0 is not None:
+            minimize_kwargs['options'] = {
+                'hess_inv0': hess_inv0, **minimize_kwargs.get('options', {})}
+
     # Likelihood maximization
     res = sp.optimize.minimize(fun, *minimize_args, **minimize_kwargs)
 
@@ -1059,6 +1115,7 @@ def comp_sep(A_ev, d, invN, A_dB_ev, comp_of_dB, *minimize_args, N_true=None, A_
     else:
         A_dBdB_last = None
 
+    res.fun -= 0.5 * np.linalg.norm(pw_d[0])**2  # Back to -logL
     res.s = _Wd_svd(u_e_v_last[0], pw_d[0])
     res.invAtNA = _invAtNA_svd(u_e_v_last[0])
     res.chi = pw_d[0] - _As_svd(u_e_v_last[0], res.s)
@@ -1143,10 +1200,10 @@ def multi_comp_sep(A_ev, d, invN, A_dB_ev, comp_of_dB, patch_ids,
     minimize_kwargs : dict
         Keyword arguments to be passed to `scipy.optimize.minimize`.
         A good choice for most cases is
-        ``minimize_kwargs = {'tol': 1, options: {'disp': True}}``. *tol* depends
-        on both the solver and your signal-to-noise: it should ensure that the
-        difference between the best fit -logL and the minimum is way less
-        than 1, without exagerating (a difference of 1e-4 is useless).
+        ``minimize_kwargs = {'tol': 1e-2, 'options': {'disp': True}}``. For the
+        default solver *tol* is the largest gradient of -logL allowed at the
+        solution. The error on a parameter is up to about *tol* times its
+        variance: decrease *tol* if some parameters are poorly constrained.
         *disp* also triggers a verbose callback that monitors the convergence.
 
     Returns
@@ -1206,6 +1263,13 @@ def multi_comp_sep(A_ev, d, invN, A_dB_ev, comp_of_dB, patch_ids,
     # Separation
     res = sp.optimize.OptimizeResult()
     res.patch_res = [patch_comp_sep(patch_id) for patch_id in range(max_id+1)]
+
+    failed = [i for i, r in enumerate(res.patch_res)
+              if r is not None and not r.get('success', True)]
+    if failed:
+        logging.warning('The minimizer reported a failure in %i patches out of '
+                        '%i, check patch_res[i].message for i in %s',
+                        len(failed), len(res.patch_res), failed)
 
     # Collect results
     n_comp = next(r for r in res.patch_res if r is not None).s.shape[-1]
