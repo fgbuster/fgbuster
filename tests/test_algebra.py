@@ -176,12 +176,19 @@ def high_snr(rng):
                            comp_of_dB=mm.comp_of_dB)
 
 
-def test_convergence_does_not_depend_on_x0(high_snr, rng):
+BOUNDS = [(0.5, 3), (10, 40), (-5, -1)]
+
+
+@pytest.mark.parametrize('kwargs', [
+    {'tol': 1e-2},
+    {'method': 'TNC', 'bounds': BOUNDS, 'options': {'disp': True}},
+], ids=['BFGS', 'TNC'])
+def test_convergence_does_not_depend_on_x0(high_snr, rng, kwargs):
     p = high_snr
 
     def fit(x0):
         return comp_sep(p.A_ev, p.d, None, p.A_dB_ev, p.comp_of_dB, x0,
-                        tol=1e-2)
+                        **kwargs)
 
     ref = fit(p.x)
     assert_allclose(ref.fun, -logL(p.A_ev(ref.x), p.d), rtol=1e-12)

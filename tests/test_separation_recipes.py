@@ -241,14 +241,17 @@ def test_multi_res_comp_sep_with_different_nsides(rng, stokes, mask):
         assert_allclose(res_x, x, rtol=2e-5)
 
 
+@pytest.mark.parametrize('kwargs', [
+    {}, {'method': 'TNC', 'bounds': [(0, 3), (-3, 0), (0, 4)]},
+], ids=['BFGS', 'TNC'])
 @pytest.mark.parametrize('seed', [1, 8, 9])
-def test_multi_res_comp_sep_with_many_parameters(seed):
+def test_multi_res_comp_sep_with_many_parameters(seed, kwargs):
     # These skies require a starting point aware of the parameters' scales
     components = 'powerlaw_curvedpowerlaw'
     sim = _simulate(np.random.default_rng(seed), 'P', components, 'nomask',
                     'homo', [NSIDE])
     res = multi_res_comp_sep(_get_components(components, 1.09), sim.instrument,
-                             sim.data, nsides=[NSIDE] * len(sim.x))
+                             sim.data, nsides=[NSIDE] * len(sim.x), **kwargs)
     assert_allclose(res.s, sim.s, rtol=3e-5)
 
 

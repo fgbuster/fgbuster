@@ -953,8 +953,8 @@ def _build_bound_inv_logL_and_logL_dB(A_ev, d, invN,
 def _inv_fisher_at(x, fun, last_values, comp_of_dB):
     """ Inverse Fisher matrix at *x*, None if it is not positive definite
 
-    It provides BFGS with the scale of the parameters. Otherwise, its first
-    step can be long enough to overflow the mixing matrix.
+    It provides the minimizer with the scale of the parameters. Otherwise, the
+    first step can be long enough to overflow the mixing matrix.
     """
     if not np.isfinite(fun(np.array(x, dtype=float))):
         return None
@@ -1032,6 +1032,8 @@ def comp_sep(A_ev, d, invN, A_dB_ev, comp_of_dB, *minimize_args, N_true=None, A_
         default solver *tol* is the largest gradient of -logL allowed at the
         solution. The error on a parameter is up to about *tol* times its
         variance: decrease *tol* if some parameters are poorly constrained.
+        If you need bounds, use ``{'method': 'TNC', 'bounds': [...]}`` and do
+        not set *tol*: TNC would stop far from the optimum, reporting success.
         *disp* also triggers a verbose callback that monitors the convergence.
 
     Returns
@@ -1083,22 +1085,28 @@ def comp_sep(A_ev, d, invN, A_dB_ev, comp_of_dB, *minimize_args, N_true=None, A_
     minimize_kwargs['jac'] = jac
 
     # Gather minmize arguments
+    method = minimize_kwargs.get('method')
+    if method is None and not (minimize_kwargs.get('bounds')
+                               or minimize_kwargs.get('constraints')):
+        method = 'BFGS'  # As in scipy.optimize.minimize
     if disp and 'callback' not in minimize_kwargs:
         if 'checkpoint' in minimize_kwargs:
             minimize_kwargs['callback'] = checkpoint_callback(**minimize_kwargs['checkpoint'])
             del minimize_kwargs['checkpoint']
-        else:
+        elif method == 'BFGS':
             minimize_kwargs['callback'] = verbose_callback()
 
-    if (A_dB_ev is not None
-            and minimize_kwargs.get('method') in (None, 'BFGS')
-            and not minimize_kwargs.get('bounds')
-            and not minimize_kwargs.get('constraints')):
-        hess_inv0 = _inv_fisher_at(minimize_args[0], fun, last_values,
-                                   comp_of_dB)
-        if hess_inv0 is not None:
+    if A_dB_ev is not None and method in ('BFGS', 'TNC'):
+        x0 = minimize_args[0]
+        inv_fisher = _inv_fisher_at(x0, fun, last_values, comp_of_dB)
+        if inv_fisher is not None:
+            if method == 'BFGS':
+                scaling = {'hess_inv0': inv_fisher}
+            else:
+                scaling = {'offset': x0,
+                           'scale': np.diag(np.linalg.inv(inv_fisher))**-0.5}
             minimize_kwargs['options'] = {
-                'hess_inv0': hess_inv0, **minimize_kwargs.get('options', {})}
+                **scaling, **minimize_kwargs.get('options', {})}
 
     # Likelihood maximization
     res = sp.optimize.minimize(fun, *minimize_args, **minimize_kwargs)
@@ -1204,6 +1212,8 @@ def multi_comp_sep(A_ev, d, invN, A_dB_ev, comp_of_dB, patch_ids,
         default solver *tol* is the largest gradient of -logL allowed at the
         solution. The error on a parameter is up to about *tol* times its
         variance: decrease *tol* if some parameters are poorly constrained.
+        If you need bounds, use ``{'method': 'TNC', 'bounds': [...]}`` and do
+        not set *tol*: TNC would stop far from the optimum, reporting success.
         *disp* also triggers a verbose callback that monitors the convergence.
 
     Returns
