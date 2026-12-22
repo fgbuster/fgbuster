@@ -307,10 +307,9 @@ def xForecast(components, instrument, d_fgs, lmin, lmax,
         Keyword arguments to be passed to `scipy.optimize.minimize` during
         the fitting of the spectral parameters.
         A good choice for most cases is
-        `minimize_kwargs = {'tol': 1, options: {'disp': True}}`. `tol` depends
-        on both the solver and your signal to noise: it should ensure that the
-        difference between the best fit -logL and and the minimum is well less
-        then 1, without exagereting (a difference of 1e-4 is useless).
+        `minimize_kwargs = {'options': {'disp': True}}`. They are used also for
+        the fit of r and sigma(r), which loses accuracy if you increase `tol`
+        (`tol=1e-3` can bias sigma(r) by several percent).
         `disp` also triggers a verbose callback that monitors the convergence.
 
     Returns
@@ -686,10 +685,9 @@ def harmonic_xForecast(components, instrument, alms_fgs, lmin, lmax, invNl=None,
         Keyword arguments to be passed to `scipy.optimize.minimize` during
         the fitting of the spectral parameters.
         A good choice for most cases is
-        `minimize_kwargs = {'tol': 1, options: {'disp': True}}`. `tol` depends
-        on both the solver and your signal to noise: it should ensure that the
-        difference between the best fit -logL and and the minimum is well less
-        then 1, without exagereting (a difference of 1e-4 is useless).
+        `minimize_kwargs = {'options': {'disp': True}}`. They are used also for
+        the fit of r and sigma(r), which loses accuracy if you increase `tol`
+        (`tol=1e-3` can bias sigma(r) by several percent).
         `disp` also triggers a verbose callback that monitors the convergence.
 
     Returns

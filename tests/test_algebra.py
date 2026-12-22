@@ -13,6 +13,7 @@ from fgbuster.algebra import (
     W_dB,
     W_dBdB,
     Wd,
+    _build_bound_inv_logL_and_logL_dB,
     _mm,
     _mmm,
     _mtm,
@@ -21,6 +22,7 @@ from fgbuster.algebra import (
     _T,
     comp_sep,
     invAtNA,
+    logL,
     logL_dB,
     multi_comp_sep,
 )
@@ -159,3 +161,70 @@ def test_logL_dB_vanishes_at_the_true_parameters(physical, with_ids, rng):
         comp_of_dB = [(c, np.arange(2)) for c in comp_of_dB]
     res = logL_dB(physical.A, d, physical.invN, physical.A_dB, comp_of_dB)
     assert_allclose(res, 0, atol=1e-6)  # Round-off is up to ~5e-7
+
+
+@pytest.fixture
+def high_snr(rng):
+    """Data with the signal-to-noise of LiteBIRD: -logL is ~1e10"""
+    nu = np.array([40., 60., 90., 140., 200., 280., 400.])
+    x = np.array(PARAMS, dtype=float)
+    mm = MixingMatrix(cm.CMB(), cm.Dust(150.), cm.Synchrotron(20.))
+    A_ev = mm.evaluator(nu)
+    d = rng.normal(size=(100, 3)) @ A_ev(x).T * 300
+    d += rng.normal(size=d.shape)
+    return SimpleNamespace(x=x, d=d, A_ev=A_ev, A_dB_ev=mm.diff_evaluator(nu),
+                           comp_of_dB=mm.comp_of_dB)
+
+
+BOUNDS = [(0.5, 3), (10, 40), (-5, -1)]
+
+
+@pytest.mark.parametrize('kwargs', [
+    {'tol': 1e-2},
+    {'method': 'TNC', 'bounds': BOUNDS, 'options': {'disp': True}},
+], ids=['BFGS', 'TNC'])
+def test_convergence_does_not_depend_on_x0(high_snr, rng, kwargs):
+    p = high_snr
+
+    def fit(x0):
+        return comp_sep(p.A_ev, p.d, None, p.A_dB_ev, p.comp_of_dB, x0,
+                        **kwargs)
+
+    ref = fit(p.x)
+    assert_allclose(ref.fun, -logL(p.A_ev(ref.x), p.d), rtol=1e-12)
+    n_success = 0
+    for _ in range(20):
+        res = fit(p.x * rng.uniform(0.7, 1.3, 3))
+        pull = (res.x - ref.x) / np.diag(ref.Sigma)**0.5
+        assert_allclose(pull, 0, atol=0.05)
+        n_success += res.success
+    # Round-off can still prevent reaching tol, but only occasionally
+    assert n_success >= 16
+
+
+def test_svd_failure_gives_infinite_cost(high_snr):
+    fun, _, _ = _build_bound_inv_logL_and_logL_dB(
+        lambda x: np.full((7, 3), np.nan), high_snr.d, None)
+    assert fun(high_snr.x) == np.inf
+
+
+def test_A_dB_ev_can_return_an_array(high_snr):
+    p = high_snr
+
+    def full(x):
+        return np.array([x[0], *p.x[1:]])
+
+    res = comp_sep(lambda x: p.A_ev(full(x)), p.d, None,
+                   lambda x: p.A_dB_ev(full(x))[0], 1, np.array([1.5]),
+                   tol=1e-2)
+    assert_allclose(res.x, p.x[0], rtol=1e-3)
+
+
+def test_failed_patches_are_logged(high_snr, caplog):
+    p = high_snr
+    options = {'maxiter': 1}
+    res = multi_comp_sep(p.A_ev, p.d, None, p.A_dB_ev, p.comp_of_dB,
+                         np.arange(100) // 50, p.x * 0.9, options=options)
+    assert not any(r.success for r in res.patch_res)
+    assert 'failure in 2 patches' in caplog.text
+    assert options == {'maxiter': 1}  # The input is not modified
